@@ -1,9 +1,10 @@
--- Exercise Wiremod’s real extension preprocessor in Lua 5.4 with a mock E2 context.
+-- Exercise Wiremod’s real extension preprocessor in LuaJIT or Lua 5.4 with a mock E2 context.
+local compat = dofile("tests/glua_compat.lua")
 local path = "lua/entities/gmod_wire_expression2/core/custom/"
 local core = assert(arg[1], "Pass the path to a Wiremod checkout") .. "/lua/entities/gmod_wire_expression2/core/"
 local function read(file)
     local f=assert(io.open(file))
-    local contents=f:read("a")
+    local contents=f:read("*a")
     f:close()
     return contents
 end
@@ -29,7 +30,7 @@ pp.Pass1(read(core.."vector.lua"))
 local raw=read(path.."infmap.lua")
 pp.Pass1(raw)
 local compiled=assert(pp.Pass2(raw,"infmap.lua"))
-assert(load(compiled,"infmap.lua"))()
+assert(compat.compile(compiled,"infmap.lua",_G))()
 local self={throw=function(self,msg,fallback) assert(msg:find("height function")) if self.strict then error(msg) end return fallback end}
 local function evaluate() return fn(self,{{10000,-20000,100}},{"v"}) end
 InfMap={chunk_size=10000,height_function=function(x,y) assert(x==0.5 and y==-1) return -128 end}

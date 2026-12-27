@@ -21,7 +21,11 @@ function InfMap.localize_vector(pos, size)
 end
 
 function InfMap.unlocalize_vector(pos, chunk)
-	return (chunk or Vector()) * InfMap.chunk_size * 2 + pos
+	-- Scale by the full width once. Only mutate the fresh offset, since
+	-- callers can pass a cached chunk or use the same vector for both.
+	local offset = (chunk or Vector()) * (InfMap.chunk_size * 2)
+	offset:Add(pos)
+	return offset
 end
 
 function InfMap.intersect_box(min_a, max_a, min_b, max_b)

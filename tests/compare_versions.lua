@@ -1,15 +1,16 @@
--- Run with Lua 5.4 from the addon root. The argument is the baseline checkout.
+-- Run with LuaJIT or Lua 5.4 from the addon root. Pass the baseline checkout.
+local compat = dofile("tests/glua_compat.lua")
 local baseline = assert(arg[1], "Pass a baseline checkout directory")
 local function module(root, name, env)
     local path = root .. "/lua/" .. name .. ".lua"
     local file = assert(io.open(path))
-    local source = file:read("a")
+    local source = file:read("*a")
     file:close()
     if name == "autorun/!!inf_init" then
         -- The pre-refactor loader uses these two GLua extensions.
         source = source:gsub("//[^\n]*", ""):gsub("!=", "~=")
     end
-    return assert(load(source, "@" .. path, "t", setmetatable(env, {__index = _G})))()
+    return assert(compat.compile(source, "@" .. path, setmetatable(env, {__index = _G})))()
 end
 
 -- Record the actual calls, including their order. Mixed case, unrelated map
@@ -60,18 +61,27 @@ end
 print("PASS  Loader dispatch in both realms on four map names")
 
 local function simplex(root)
-    return module(root, "simplex", {
+    local lib = module(root, "simplex", {
         AddCSLuaFile = function() end,
-        bit = {band = function(a, b) return a & b end},
-        unpack = table.unpack
+        bit = {band = compat.band},
+        unpack = compat.unpack
     })
+    -- LuaJIT can round e^power differently in a trace and the interpreter.
+    -- Keep both copies on the same path for exact Gaussian comparisons.
+    if jit then
+        jit.off(lib.GBlur1D)
+        jit.off(lib.GBlur2D)
+    end
+    return lib
 end
 
 local previous, current = simplex(baseline), simplex(".")
 local function identical(label, a, b)
-    -- Include signed zero in the comparison.
-    assert(string.pack("d", a) == string.pack("d", b),
-        ("%s changed from %.17g to %.17g"):format(label, a, b))
+    -- Equal finite doubles have the same bits except for the sign of zero.
+    assert(type(a) == "number" and type(b) == "number")
+    if a ~= b or (a == 0 and 1/a ~= 1/b) then
+        error(("%s changed from %.17g to %.17g"):format(label, a, b))
+    end
 end
 
 local comparisons = 0
@@ -123,13 +133,14 @@ print(("PASS  %d exact lattice comparisons"):format(comparisons - start))
 local function fractal(lib, name, direction, iterations)
     local calls = {}
     local function observe(...)
-        calls[#calls + 1] = string.pack("dddd", ...)
+        assert(select("#", ...) == 4, name .. " expected four sample coordinates")
+        calls[#calls + 1] = {...}
         return lib.Noise4D(...)
     end
     local args = {iterations, -1.125, 0.0625, 2.25, -3.5}
     if direction then table.insert(args, 1, direction) end
-    local value = lib[name](observe, table.unpack(args))
-    return value, table.concat(calls)
+    local value = lib[name](observe, compat.unpack(args))
+    return value, calls
 end
 
 for _, name in ipairs({"FractalSum", "FractalSumAbs", "Turbulence"}) do
@@ -138,7 +149,13 @@ for _, name in ipairs({"FractalSum", "FractalSumAbs", "Turbulence"}) do
             local a, before = fractal(previous, name, direction, iterations)
             local b, after = fractal(current, name, direction, iterations)
             identical(name, a, b)
-            assert(before == after, name .. " changed its sample coordinates or call order")
+            assert(#before == #after, name .. " changed its sample count")
+            for i, coordinates in ipairs(before) do
+                for axis = 1, 4 do
+                    local label = ("%s sample %d axis %d"):format(name, i, axis)
+                    identical(label, coordinates[axis], after[i][axis])
+                end
+            end
         end
     end
 end

@@ -1,8 +1,11 @@
--- Run from the repository root with Lua 5.4 using lua tests/review_checks.lua
+-- Run from the repository root with luajit tests/review_checks.lua or Lua 5.4.
 -- Checks for the repairs to meetric1/gmod-infinite-map at 8dac2c7.
 -- This is an external test script. Do not install it as a GMod addon.
 -- FAIL means an expected invariant was violated. ERROR means a test itself failed.
 -- The GLua adapter below is specific to the formatting of this checkout.
+-- A benchmark may run this script from the root of an older checkout.
+local testDir = arg and arg[0] and arg[0]:match("^(.*[/\\])") or "tests/"
+local compat = dofile(testDir .. "glua_compat.lua")
 local files = {
     "autorun/!!inf_init", "entities/gmod_wire_expression2/core/custom/cl_infmap",
     "entities/infmap_clone", "entities/infmap_obj_collider", "entities/infmap_planet",
@@ -14,6 +17,15 @@ local files = {
     "infmap/gm_infmap/sh_collider_functions", "infmap/gm_infmap/sh_terrain_water",
     "infmap/gm_infmap/sv_planets_collision", "infmap/gm_infmap/sv_terrain_collision", "simplex"
 }
+-- Only load the generation dependencies in benchmark mode. Older revisions
+-- lack the camera module and changes to it should not affect these timings.
+if arg and arg[1] == "--benchmark" then
+    files = {
+        "infmap/sh_inf_functions", "infmap/cl_inf_detours", "infmap/sh_inf_queries",
+        "infmap/gm_infmap/sh_collider_functions", "infmap/gm_infmap/cl_terrain_visual",
+        "entities/infmap_terrain_render", "simplex"
+    }
+end
 local code = {}
 local function normalize(path)
     local lines, loops = {}, {}
@@ -40,7 +52,7 @@ end
 for _, name in ipairs(files) do
     local path = "lua/"..name..".lua"
     code[name] = normalize(path)
-    assert(load(code[name], "@"..path, "t", {}))
+    assert(compat.compile(code[name], "@"..path, {}))
 end
 print(("Parsed %d adapted Lua files. The Wiremod E2 definition needs its own preprocessor."):format(#files))
 
@@ -76,6 +88,9 @@ function V.__mul(a,b)
     if type(b)=="number" then return vec(a[1]*b,a[2]*b,a[3]*b) end
     return vec(a[1]*b[1],a[2]*b[2],a[3]*b[3])
 end
+function V:Add(v)
+    for i=1,3 do self[i]=self[i]+v[i] end
+end
 function V:Dot(b) return self[1]*b[1]+self[2]*b[2]+self[3]*b[3] end
 function V:LengthSqr() return self:Dot(self) end
 function V:Length() return self:LengthSqr()^0.5 end
@@ -97,7 +112,7 @@ local function empty(t) for k in pairs(t) do t[k]=nil end end
 local function extend(t,u) for _,v in ipairs(u) do table.insert(t,v) end end
 local function removeByValue(t,v) for k,x in pairs(t) do if x==v then t[k]=nil return end end end
 local function loadModule(env, name)
-    return assert(load(assert(code[name]), "@"..name, "t", env))()
+    return assert(compat.compile(assert(code[name]), "@"..name, env))()
 end
 local function realm(server)
     local hooks, metas, world, events = {},{},{},{}
@@ -118,8 +133,8 @@ local function realm(server)
         game={GetWorld=function() return world end}, gmsave={}, net={Receive=noop,WriteBool=noop,ReadBool=no},
         util={AddNetworkString=noop}, ents={GetAll=function() return {} end}, timer={Create=noop}, player={GetAll=function() return {} end},
         table=setmetatable({Empty=empty,Add=extend,RemoveByValue=removeByValue},{__index=table}),
-        string=setmetatable({Split=split},{__index=string}), bit={band=function(a,b) return a&b end},
-        unpack=table.unpack, print=noop, GetConVar=noop, CreateClientConVar=noop,
+        string=setmetatable({Split=split},{__index=string}), bit={band=compat.band},
+        unpack=compat.unpack, print=noop, GetConVar=noop, CreateClientConVar=noop,
         math=setmetatable({Clamp=function(x,l,h) return math.max(l,math.min(x,h)) end,
                           Round=function(x) return math.floor(x+0.5) end},{__index=math})
     }
@@ -239,19 +254,47 @@ check("Canonical chunk contains its lower boundary",function()
     local p=map.localize_vector(vec(10000))
     return map.in_chunk(p),"wrapped x="..p[1]
 end)
-check("Round trip just below a seam with simulated float32 vectors",function()
-    local function f32(x) return (string.unpack("f",string.pack("f",x))) end
+local function floatRealm()
+    local f32=compat.float32
     local F={}
     local function v(x,y,z) return setmetatable({f32(x or 0),f32(y or 0),f32(z or 0)},F) end
     function F.__add(a,b) return v(a[1]+b[1],a[2]+b[2],a[3]+b[3]) end
     function F.__sub(a,b) return v(a[1]-b[1],a[2]-b[2],a[3]-b[3]) end
     function F.__mul(a,b) return v(a[1]*b,a[2]*b,a[3]*b) end
+    F.__index=F
+    function F:Add(other)
+        for axis=1,3 do self[axis]=f32(self[axis]+other[axis]) end
+    end
     local e=realm(true)
     e.Vector=v
+    return e,v
+end
+check("Round trip just below a seam with simulated float32 vectors",function()
+    local e,v=floatRealm()
     local input=v(9999.9990234375)
     local p,chunk=e.InfMap.localize_vector(input)
     local result=e.InfMap.unlocalize_vector(p,chunk)
     return result[1]==input[1],("input %.10f, local %g, chunk %g"):format(input[1],p[1],chunk[1])
+end)
+check("World coordinates retain the original float32 arithmetic and never alias inputs",function()
+    local e,v=floatRealm()
+    local function compare(pos,chunk)
+        local p=v(pos[1],pos[2],pos[3])
+        local c=chunk and v(chunk[1],chunk[2],chunk[3])
+        local expected=(chunk or v())*e.InfMap.chunk_size*2+pos
+        local result=e.InfMap.unlocalize_vector(pos,chunk)
+        for k=1,3 do assert(result[k]==expected[k]) end
+        result[1],result[2],result[3]=7,8,9
+        for k=1,3 do assert(pos[k]==p[k] and (not chunk or chunk[k]==c[k])) end
+    end
+    for _,x in ipairs({-10000,-9999.9990234375,0,9999.9990234375,10000,2^24+2}) do
+        local p=v(x,-x,0.25)
+        compare(p,nil)
+        compare(p,p)
+        compare(p,v(1,-1,0))
+        compare(p,v(2^22,-2^22,3))
+    end
+    return true
 end)
 check("NearestPoint stays on the target box",function()
     local x=s.entity(vec(9990)):NearestPoint(vec(10001))[1]
@@ -1338,7 +1381,7 @@ check("Native ragdoll wraps preserve every body's pose, velocity and spin",funct
         assert(calls==1 and not e.IsValid(point) and #e.errors==0)
         assert(rag.CHUNK_OFFSET==vec(sign) and rag:GetPos()==origin)
         for _,b in pairs(bodies) do
-            local off,angle,v,spin=table.unpack(b.initial)
+            local off,angle,v,spin=compat.unpack(b.initial)
             assert(b.pos==rag.pos+off and b.angle==angle and b.velocity==v and b.spin==spin)
         end
     end
@@ -2019,7 +2062,6 @@ do
             if not duplicate then e.frame=e.frame+1 end
             p.CHUNK_OFFSET=vec(chunk)
             local eye=vec(x)
-            function eye:Add(v) for axis=1,3 do self[axis]=self[axis]+v[axis] end end
             if e.car then
                 e.car.pos,e.car.CHUNK_OFFSET=vec(x),vec(chunk)
                 assert(e.events.CalcVehicleView.infmap_vehicle_view(e.car,p,{origin=eye})==nil)

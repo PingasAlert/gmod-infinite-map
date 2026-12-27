@@ -1,4 +1,6 @@
-# GMod Infinite Map ![made with - mee++](https://img.shields.io/badge/made_with-mee%2B%2B-2ea44f) ![Discord](https://img.shields.io/discord/962140720192421928?label=Discord)
+# GMod Infinite Map
+
+This is [PingasAlert’s independently maintained fork](https://github.com/PingasAlert/gmod-infinite-map) of [meetric1’s original InfMap](https://github.com/meetric1/gmod-infinite-map). It keeps the Sandbox map, vehicle support and existing Lua interfaces. The fork includes AI-assisted changes.
 
 ### Overview
 
@@ -6,7 +8,7 @@ This Garry's Mod addon includes `gm_infmap`, a map that wraps players and object
 
 ### Documentation
 
-See the [map setup and Lua API](docs.md) and [regression tests](tests/README.md).
+See the [map setup and Lua API](docs.md), [LuaJIT and in-game regression tests](tests/README.md) and [InfMap2 compatibility review](tests/infmap2.md).
 
 **Existing worlds** can keep their previous planet positions, radii and types by setting `infmap_legacy_planets 1` on the server before loading the map. The new default uses distinct coordinate pairs and allows all nine planet types.
 

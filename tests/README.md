@@ -1,9 +1,12 @@
 # InfMap regression checks
 
-Run the offline checks from the root of the addon with Lua 5.4.
+Run the offline checks from the root of the addon. Use a separate LuaJIT executable for each build you support. The Windows tests cover [LuaJIT 2.0.4 on x86](https://github.com/LuaJIT/LuaJIT/commit/69e5342eb893815b18a1ec84ba74b0e0d1cc9beb) and [2.1.0-beta3 on x64](https://github.com/LuaJIT/LuaJIT/commit/8271c643c21d1b2f344e339f559f2de6f3663191). Check the [runtime reported inside GMod](https://wiki.facepunch.com/gmod/jit) when the game updates. Stock Lua 5.4 is still supported for secondary checks.
+
+The standalone LuaJIT builds need the bundled bit and FFI libraries. FFI simulates the engine's single-precision vectors in the test process. None of the test helpers load in the addon.
 
 ```sh
-lua tests/review_checks.lua
+luajit -e "print(_VERSION, jit.version, jit.arch, jit.status())"
+luajit tests/review_checks.lua
 ```
 
 The runner checks chunk transitions, moving and stationary collision clones, coordinate conversions, traces, player movement, terrain, sound delivery, OBJ imports and noise. It exits with code 1 for a failed invariant and 2 for a test error. The first 38 checks reproduce the review of upstream commit `8dac2c7`.
@@ -15,19 +18,21 @@ The runner translates GLua operators, comments and `continue` statements for thi
 To check the loader and procedural math against the version before the refactor, pass the root of a separate checkout at `a1a00ed`.
 
 ```sh
-lua tests/compare_versions.lua ../infmap-before
+luajit tests/compare_versions.lua ../infmap-before
 ```
 
 The comparison records both realms' file discovery, distribution and include order. It also checks binary floating-point results for noise and Gaussian samples with caching on and off, plus the arguments and call order of the fractal callbacks. Use a trusted checkout because this test executes its Lua code.
 
+The comparator checks exact numeric values and distinguishes positive and negative zero. LuaJIT may round exponentiation differently when a Gaussian function switches between interpreted and compiled execution, including in comparisons of a file against itself. Only the comparator's two copies of `GBlur1D` and `GBlur2D` use `jit.off` to keep their arithmetic consistent. The addon and timed benchmarks keep normal JIT settings.
+
 ## Generation benchmark
 
-Run the benchmark in a fresh Lua 5.4 process from each checkout. Use the same runner for every revision. For example, from this branch with the earlier checkout at `../infmap-before`, run the following commands in a POSIX shell.
+Run the benchmark in a fresh LuaJIT process from each checkout. Use the same runner for every revision. For example, from this branch with the earlier checkout at `../infmap-before`, run the following commands in a POSIX shell.
 
 ```sh
 runner="$PWD/tests/review_checks.lua"
-lua "$runner" --benchmark
-(cd ../infmap-before && lua "$runner" --benchmark)
+luajit "$runner" --benchmark
+(cd ../infmap-before && luajit "$runner" --benchmark)
 ```
 
 This mode runs the cloud hook and 25 terrain tiles with simulated engine calls. It checks the workload, including 1,267,209 cloud rectangles and 540,000 mesh vertices. It reports elapsed times for each phase and their sum. Compare medians across repeated runs and alternate the order of the checkouts. Use the median of the individual sums for the combined time.
@@ -39,12 +44,14 @@ The phases run sequentially here. In the game they overlap, and actual rendering
 With a local [Wiremod](https://github.com/wiremod/wire) checkout, run the additional test with its root directory as the argument.
 
 ```sh
-lua tests/wiremod.lua ../wire
+luajit tests/wiremod.lua ../wire
 ```
 
 This loads the checkout's E2 extension preprocessor, compiles the generated Lua and tests registration, the client help entry, coordinate conversion and strict and non-strict handling of an unavailable height function.
 
 ## Two-client game checks
+
+Confirm the architecture in both realms with `print(_VERSION, jit.version, jit.arch)`. On Windows use `gmod.exe -force32bit` for x86 and `gmod_win64.exe` for x64. The default launcher can select x64 automatically.
 
 Use a disposable multiplayer `gm_infmap` session with only this addon. Set `sv_lan 1` before starting the map. Use separate client ports for local instances. A second local instance may need `+net_usesocketsforloopback 1`.
 
