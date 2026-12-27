@@ -8,7 +8,7 @@ This Garry's Mod addon includes `gm_infmap`, a map that wraps players and object
 
 ### Documentation
 
-See the [map setup and Lua API](docs.md), [LuaJIT and in-game regression tests](tests/README.md) and [InfMap2 compatibility review](tests/infmap2.md).
+See the [map setup and Lua API](docs.md), [LuaJIT and in-game regression tests](tests/README.md), [x86 and x64 results](tests/results.md) and [InfMap2 compatibility review](tests/infmap2.md).
 
 **Existing worlds** can keep their previous planet positions, radii and types by setting `infmap_legacy_planets 1` on the server before loading the map. The new default uses distinct coordinate pairs and allows all nine planet types.
 

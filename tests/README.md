@@ -1,5 +1,7 @@
 # InfMap regression checks
 
+The [Windows test report](results.md) includes x86 and x64 gameplay checks, generation timings, frame times and known limitations.
+
 Run the offline checks from the root of the addon. Use a separate LuaJIT executable for each build you support. The Windows tests cover [LuaJIT 2.0.4 on x86](https://github.com/LuaJIT/LuaJIT/commit/69e5342eb893815b18a1ec84ba74b0e0d1cc9beb) and [2.1.0-beta3 on x64](https://github.com/LuaJIT/LuaJIT/commit/8271c643c21d1b2f344e339f559f2de6f3663191). Check the [runtime reported inside GMod](https://wiki.facepunch.com/gmod/jit) when the game updates. Stock Lua 5.4 is still supported for secondary checks.
 
 The standalone LuaJIT builds need the bundled bit and FFI libraries. FFI simulates the engine's single-precision vectors in the test process. None of the test helpers load in the addon.
